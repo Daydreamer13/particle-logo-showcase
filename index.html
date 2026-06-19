@@ -1,0 +1,680 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+<title>Particle Odyssey — three.js</title>
+<style>
+  :root{
+    --fg: #eaf2ff;
+    --dim: #8fa3c8;
+  }
+  *{ margin:0; padding:0; box-sizing:border-box; }
+  html,body{ width:100%; height:100%; overflow:hidden; background:#05060d; }
+  body{
+    font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    color: var(--fg);
+    -webkit-font-smoothing: antialiased;
+    cursor: crosshair;
+  }
+  #app{ position:fixed; inset:0; }
+  /* soft radial vignette behind the canvas */
+  #bg{
+    position:fixed; inset:0; z-index:0;
+    background:
+      radial-gradient(120% 90% at 50% 0%, #131a3a 0%, #0a0d22 38%, #05060d 78%);
+  }
+  canvas{ position:relative; z-index:1; display:block; }
+
+  .ui{ position:fixed; z-index:3; pointer-events:none; user-select:none; }
+
+  #title{
+    top:26px; left:30px;
+    letter-spacing:.28em;
+    font-size:13px; font-weight:600;
+    text-transform:uppercase;
+    color:var(--fg);
+    text-shadow:0 0 18px rgba(120,170,255,.45);
+  }
+  #title small{
+    display:block; margin-top:7px;
+    letter-spacing:.16em; font-weight:400; font-size:10px;
+    color:var(--dim);
+  }
+
+  #shape{
+    bottom:54px; left:0; right:0;
+    text-align:center;
+    font-size:26px; font-weight:300;
+    letter-spacing:.42em;
+    text-transform:uppercase;
+    text-shadow:0 0 26px rgba(140,180,255,.5);
+    transition:opacity .5s ease;
+    padding-left:.42em; /* compensate letter-spacing for centering */
+  }
+  #hint{
+    bottom:24px; left:0; right:0;
+    text-align:center;
+    font-size:11px; letter-spacing:.14em;
+    color:var(--dim);
+  }
+  #hint b{ color:#cdddff; font-weight:600; }
+
+  #toast{
+    position:fixed; z-index:6; left:50%; top:28px; transform:translateX(-50%);
+    background:rgba(20,26,52,.82); border:1px solid rgba(140,180,255,.28);
+    color:#eaf2ff; padding:9px 17px; border-radius:999px;
+    font-size:12px; letter-spacing:.05em; backdrop-filter:blur(6px);
+    opacity:0; transition:opacity .35s ease; pointer-events:none; white-space:nowrap;
+  }
+  body.dragging::after{
+    content:'Thả logo vào đây ✦'; position:fixed; inset:14px; z-index:6;
+    pointer-events:none; border:2px dashed rgba(150,190,255,.55); border-radius:18px;
+    display:flex; align-items:center; justify-content:center;
+    font-size:15px; letter-spacing:.2em; color:#dbe8ff; text-transform:uppercase;
+    background:rgba(10,14,34,.4);
+  }
+
+  /* loader */
+  #loader{
+    position:fixed; inset:0; z-index:5;
+    display:flex; align-items:center; justify-content:center;
+    flex-direction:column; gap:18px;
+    background:#05060d;
+    transition:opacity .8s ease;
+  }
+  #loader.hide{ opacity:0; pointer-events:none; }
+  .ring{
+    width:46px; height:46px; border-radius:50%;
+    border:2px solid rgba(140,180,255,.18);
+    border-top-color:#8cb4ff;
+    animation:spin 1s linear infinite;
+  }
+  #loader p{ font-size:11px; letter-spacing:.3em; text-transform:uppercase; color:var(--dim); }
+  @keyframes spin{ to{ transform:rotate(360deg); } }
+
+  @media (max-width:640px){
+    #title{ left:18px; top:18px; }
+    #shape{ font-size:18px; letter-spacing:.3em; bottom:62px; }
+  }
+</style>
+</head>
+<body>
+  <div id="bg"></div>
+  <div id="app"></div>
+
+  <div id="title" class="ui">✦ Cáo Multimedia
+    <small>Đối tác &amp; Khách hàng</small>
+  </div>
+  <div id="shape" class="ui">Galaxy</div>
+  <div id="hint" class="ui"><b>Bấm / Space</b> để chuyển logo · <b>Kéo</b> để xoay · <b>Lăn chuột</b> để zoom · <b>Thả ảnh logo</b> vào để thêm</div>
+
+  <div id="loader"><div class="ring"></div><p>summoning particles…</p></div>
+
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+    "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+  }
+}
+</script>
+
+<script>
+// surface any error into the DOM/title so it can be inspected even if the
+// module script aborts mid-run
+window.addEventListener('error', e => {
+  document.title = 'ERR: ' + (e.message || e.error);
+  const l = document.getElementById('loader');
+  if (l) { const p = l.querySelector('p'); if (p) p.textContent = String(e.message || e.error).slice(0, 90); }
+});
+</script>
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+
+// ---------------------------------------------------------------------------
+//  Setup
+// ---------------------------------------------------------------------------
+const app = document.getElementById('app');
+const isMobile = /Mobi|Android|iPhone|iPad/i.test(navigator.userAgent) ||
+                 Math.min(innerWidth, innerHeight) < 560;
+// ?n=… lets you tune particle count for your hardware (default scales by device)
+const _nOverride = parseInt(new URLSearchParams(location.search).get('n'), 10);
+const COUNT = Number.isFinite(_nOverride) ? _nOverride : (isMobile ? 26000 : 70000);
+const R = 8.0; // characteristic radius for all shapes
+
+const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance', preserveDrawingBuffer: true });
+renderer.setSize(innerWidth, innerHeight);
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 0.9;
+app.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.fog = new THREE.FogExp2(0x05060d, 0.014);
+
+const camera = new THREE.PerspectiveCamera(60, innerWidth / innerHeight, 0.1, 400);
+camera.position.set(0, 11, 19);
+
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+controls.dampingFactor = 0.06;
+controls.autoRotate = false; // logos stay front-facing; user can still drag to orbit
+controls.minDistance = 8;
+controls.maxDistance = 70;
+controls.enablePan = false;
+
+// ---------------------------------------------------------------------------
+//  Fallback shape — a faint sphere shown for a logo until its image loads
+// ---------------------------------------------------------------------------
+const TAU = Math.PI * 2;
+const rand = (a, b) => a + Math.random() * (b - a);
+
+function makeSphere(arr) {
+  // fibonacci sphere shell (slightly fuzzy)
+  const gr = Math.PI * (3 - Math.sqrt(5));
+  for (let i = 0; i < COUNT; i++) {
+    const y = 1 - (i / (COUNT - 1)) * 2;
+    const r = Math.sqrt(1 - y * y);
+    const th = gr * i;
+    const rr = R * (0.93 + Math.random() * 0.12);
+    arr[i*3]   = Math.cos(th) * r * rr;
+    arr[i*3+1] = y * rr;
+    arr[i*3+2] = Math.sin(th) * r * rr;
+  }
+}
+
+// ---------------------------------------------------------------------------
+//  Logo showcase — particles morph through Cáo Multimedia + partner/client logos
+//  Each logo PNG (white-on-transparent) is sampled into a silhouette and tinted.
+// ---------------------------------------------------------------------------
+const LOGOS = [
+  { name: 'Cáo Multimedia', src: 'logo-fox.png',            tint: [0.96, 0.46, 0.20] },
+  { name: 'Viettel',        src: 'logos/viettel.png',       tint: [1.00, 0.33, 0.32] },
+  { name: 'Vietcombank',    src: 'logos/vietcombank.png',   tint: [0.24, 0.82, 0.55] },
+  { name: 'BIDV',           src: 'logos/bidv.png',          tint: [0.25, 0.78, 0.90] },
+  { name: 'VPBank',         src: 'logos/vpbank.png',        tint: [0.55, 0.88, 0.42] },
+  { name: 'VietinBank',     src: 'logos/vietinbank.png',    tint: [0.40, 0.62, 1.00] },
+  { name: 'Techcombank',    src: 'logos/techcombank.png',   tint: [1.00, 0.42, 0.56] },
+  { name: 'Microsoft',      src: 'logos/microsoft.png',     tint: [0.45, 0.78, 1.00] },
+  { name: 'LG',             src: 'logos/lg.png',            tint: [0.95, 0.40, 0.72] },
+  { name: 'Toshiba',        src: 'logos/toshiba.png',       tint: [1.00, 0.58, 0.40] },
+  { name: 'Vingroup',       src: 'logos/vingroup.png',      tint: [0.98, 0.80, 0.34] },
+];
+
+const SHAPES = LOGOS.map(l => ({ name: l.name, src: l.src, img: true }));
+const LOGO = 0; // the slot reused by drag-and-drop
+
+// pre-bake a faint sphere for every slot (shown until that logo's image loads)
+const shapeBuffers = SHAPES.map(() => { const a = new Float32Array(COUNT * 3); makeSphere(a); return a; });
+// per-particle tint for each logo (so white logos glow in a distinct brand colour)
+const shapeColors = LOGOS.map(l => {
+  const c = new Float32Array(COUNT * 3);
+  for (let i = 0; i < COUNT; i++) { c[i*3] = l.tint[0]; c[i*3+1] = l.tint[1]; c[i*3+2] = l.tint[2]; }
+  return c;
+});
+
+// ---------------------------------------------------------------------------
+//  Geometry + per-particle attributes
+// ---------------------------------------------------------------------------
+const geom = new THREE.BufferGeometry();
+const aPos0 = new Float32Array(COUNT * 3);
+const aPos1 = new Float32Array(COUNT * 3);
+const aScale = new Float32Array(COUNT);
+const aSeed = new Float32Array(COUNT);
+const aImgColor0 = new Float32Array(COUNT * 3); // tint of shape A
+const aImgColor1 = new Float32Array(COUNT * 3); // tint of shape B
+aPos0.set(shapeBuffers[0]);            // start on the first logo
+aPos1.set(shapeBuffers[1]);
+aImgColor0.set(shapeColors[0]);
+aImgColor1.set(shapeColors[1]);
+for (let i = 0; i < COUNT; i++) { aScale[i] = rand(0.55, 1.55); aSeed[i] = Math.random(); }
+
+geom.setAttribute('position', new THREE.BufferAttribute(aPos0, 3)); // placeholder; real work in shader
+geom.setAttribute('aPos0', new THREE.BufferAttribute(aPos0, 3));
+geom.setAttribute('aPos1', new THREE.BufferAttribute(aPos1, 3));
+geom.setAttribute('aScale', new THREE.BufferAttribute(aScale, 1));
+geom.setAttribute('aSeed', new THREE.BufferAttribute(aSeed, 1));
+geom.setAttribute('aImgColor0', new THREE.BufferAttribute(aImgColor0, 3));
+geom.setAttribute('aImgColor1', new THREE.BufferAttribute(aImgColor1, 3));
+
+const uniforms = {
+  uTime:          { value: 0 },
+  uMorph:         { value: 0 },
+  uSize:          { value: isMobile ? 11.0 : 13.0 },
+  // normalise brightness so dense shapes don't blow out as COUNT grows
+  uAlpha:         { value: Math.min(0.55, Math.max(0.09, 0.40 * Math.sqrt(12000 / COUNT))) },
+  uMouse:         { value: new THREE.Vector3(999, 999, 999) },
+  uMouseStrength: { value: 0 },
+  uPixelRatio:    { value: Math.min(devicePixelRatio, 2) },
+};
+
+const vertexShader = /* glsl */`
+  uniform float uTime;
+  uniform float uMorph;
+  uniform float uSize;
+  uniform vec3  uMouse;
+  uniform float uMouseStrength;
+  uniform float uPixelRatio;
+  uniform float uAlpha;
+
+  attribute vec3  aPos0;
+  attribute vec3  aPos1;
+  attribute float aScale;
+  attribute float aSeed;
+  attribute vec3  aImgColor0;
+  attribute vec3  aImgColor1;
+
+  varying vec3  vColor;
+  varying float vAlpha;
+
+  // --- Ashima simplex noise 3D --------------------------------------------
+  vec4 permute(vec4 x){ return mod(((x*34.0)+1.0)*x, 289.0); }
+  vec4 taylorInvSqrt(vec4 r){ return 1.79284291400159 - 0.85373472095314 * r; }
+  float snoise(vec3 v){
+    const vec2 C = vec2(1.0/6.0, 1.0/3.0);
+    const vec4 D = vec4(0.0, 0.5, 1.0, 2.0);
+    vec3 i  = floor(v + dot(v, C.yyy));
+    vec3 x0 = v - i + dot(i, C.xxx);
+    vec3 g = step(x0.yzx, x0.xyz);
+    vec3 l = 1.0 - g;
+    vec3 i1 = min(g.xyz, l.zxy);
+    vec3 i2 = max(g.xyz, l.zxy);
+    vec3 x1 = x0 - i1 + C.xxx;
+    vec3 x2 = x0 - i2 + C.yyy;
+    vec3 x3 = x0 - D.yyy;
+    i = mod(i, 289.0);
+    vec4 p = permute(permute(permute(
+              i.z + vec4(0.0, i1.z, i2.z, 1.0))
+            + i.y + vec4(0.0, i1.y, i2.y, 1.0))
+            + i.x + vec4(0.0, i1.x, i2.x, 1.0));
+    float n_ = 1.0/7.0;
+    vec3 ns = n_ * D.wyz - D.xzx;
+    vec4 j = p - 49.0 * floor(p * ns.z * ns.z);
+    vec4 x_ = floor(j * ns.z);
+    vec4 y_ = floor(j - 7.0 * x_);
+    vec4 x = x_ * ns.x + ns.yyyy;
+    vec4 y = y_ * ns.x + ns.yyyy;
+    vec4 h = 1.0 - abs(x) - abs(y);
+    vec4 b0 = vec4(x.xy, y.xy);
+    vec4 b1 = vec4(x.zw, y.zw);
+    vec4 s0 = floor(b0)*2.0 + 1.0;
+    vec4 s1 = floor(b1)*2.0 + 1.0;
+    vec4 sh = -step(h, vec4(0.0));
+    vec4 a0 = b0.xzyw + s0.xzyw*sh.xxyy;
+    vec4 a1 = b1.xzyw + s1.xzyw*sh.zzww;
+    vec3 p0 = vec3(a0.xy, h.x);
+    vec3 p1 = vec3(a0.zw, h.y);
+    vec3 p2 = vec3(a1.xy, h.z);
+    vec3 p3 = vec3(a1.zw, h.w);
+    vec4 norm = taylorInvSqrt(vec4(dot(p0,p0), dot(p1,p1), dot(p2,p2), dot(p3,p3)));
+    p0 *= norm.x; p1 *= norm.y; p2 *= norm.z; p3 *= norm.w;
+    vec4 m = max(0.6 - vec4(dot(x0,x0), dot(x1,x1), dot(x2,x2), dot(x3,x3)), 0.0);
+    m = m * m;
+    return 42.0 * dot(m*m, vec4(dot(p0,x0), dot(p1,x1), dot(p2,x2), dot(p3,x3)));
+  }
+  vec3 snoiseVec3(vec3 x){
+    return vec3(
+      snoise(x),
+      snoise(vec3(x.y - 19.1, x.z + 33.4, x.x + 47.2)),
+      snoise(vec3(x.z + 74.2, x.x - 124.5, x.y + 99.4))
+    );
+  }
+
+  void main(){
+    float m = smoothstep(0.0, 1.0, uMorph);
+    vec3 base = mix(aPos0, aPos1, m);
+
+    // turbulence: idle wobble + a burst at mid-morph (dissolve & reform)
+    float burst = sin(uMorph * 3.14159);
+    float turbAmp = 0.18 + 1.7 * burst * burst;
+    float tt = uTime * 0.06 + aSeed * 6.28;
+    vec3 flow  = snoiseVec3(base * 0.15 + vec3(0.0, 0.0, tt));
+    flow      += 0.5 * snoiseVec3(base * 0.34 - vec3(tt, 0.0, 0.0));
+    base += flow * turbAmp;
+
+    // mouse repulsion
+    vec3 toP = base - uMouse;
+    float md = length(toP);
+    float infl = uMouseStrength * exp(-md * md * 0.05);
+    base += normalize(toP + 1e-4) * infl;
+
+    float speed = length(flow) * turbAmp;
+
+    // color: each logo's brand tint, blended across the morph, with per-particle variety
+    float vary = 0.60 + 0.75 * aSeed;
+    vColor = mix(aImgColor0, aImgColor1, m) * vary;
+    vColor += speed * 0.28;
+    vColor += vColor * infl * 0.6;
+    vColor = clamp(vColor, 0.0, 1.8);
+
+    vAlpha = uAlpha;
+
+    vec4 mv = modelViewMatrix * vec4(base, 1.0);
+    gl_PointSize = uSize * aScale * uPixelRatio * (1.0 / -mv.z) * 18.0;
+    gl_PointSize = clamp(gl_PointSize, 1.0, 64.0 * uPixelRatio);
+    gl_Position = projectionMatrix * mv;
+  }
+`;
+
+const fragmentShader = /* glsl */`
+  precision highp float;
+  varying vec3  vColor;
+  varying float vAlpha;
+  void main(){
+    vec2 uv = gl_PointCoord - 0.5;
+    float d = length(uv);
+    if (d > 0.5) discard;
+    float core = smoothstep(0.5, 0.0, d);
+    float a = pow(core, 1.8) * vAlpha;
+    gl_FragColor = vec4(vColor * (0.5 + 0.5 * core), a);
+  }
+`;
+
+const material = new THREE.ShaderMaterial({
+  uniforms,
+  vertexShader,
+  fragmentShader,
+  transparent: true,
+  blending: THREE.AdditiveBlending,
+  depthWrite: false,
+  depthTest: false,
+});
+
+const points = new THREE.Points(geom, material);
+points.frustumCulled = false;
+scene.add(points);
+
+// ---------------------------------------------------------------------------
+//  Backdrop starfield (static, faint, for depth)
+// ---------------------------------------------------------------------------
+let starsRef;
+(function addStars(){
+  const N = 1400;
+  const g = new THREE.BufferGeometry();
+  const pos = new Float32Array(N * 3);
+  for (let i = 0; i < N; i++) {
+    const r = rand(45, 120);
+    const th = Math.random() * TAU;
+    const ph = Math.acos(2 * Math.random() - 1);
+    pos[i*3]   = r * Math.sin(ph) * Math.cos(th);
+    pos[i*3+1] = r * Math.cos(ph);
+    pos[i*3+2] = r * Math.sin(ph) * Math.sin(th);
+  }
+  g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  const m = new THREE.PointsMaterial({
+    color: 0x9fb4e8, size: 0.5, sizeAttenuation: true,
+    transparent: true, opacity: 0.5, depthWrite: false,
+    blending: THREE.AdditiveBlending,
+  });
+  const stars = new THREE.Points(g, m);
+  stars.frustumCulled = false;
+  scene.add(stars);
+  starsRef = stars;
+})();
+
+// ---------------------------------------------------------------------------
+//  Post-processing (bloom)
+// ---------------------------------------------------------------------------
+const composer = new EffectComposer(renderer);
+composer.addPass(new RenderPass(scene, camera));
+const bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.9, 0.55, 0.0);
+bloom.strength = isMobile ? 0.4 : 0.5;
+bloom.radius = 0.55;
+bloom.threshold = 0.02;
+composer.addPass(bloom);
+
+// ---------------------------------------------------------------------------
+//  Morph state machine
+// ---------------------------------------------------------------------------
+const MORPH_DUR = 2.3;
+let cur = 0, next = 1;
+let morphing = false;
+let phaseTime = 0;
+const shapeLabel = document.getElementById('shape');
+
+const holdDur = i => (i === 0 ? 4.0 : 2.7); // linger longer on the Cáo Multimedia logo
+
+function setTargets(a, b) {
+  geom.attributes.aPos0.array.set(shapeBuffers[a]);
+  geom.attributes.aPos1.array.set(shapeBuffers[b]);
+  geom.attributes.aPos0.needsUpdate = true;
+  geom.attributes.aPos1.needsUpdate = true;
+  geom.attributes.aImgColor0.array.set(shapeColors[a]);
+  geom.attributes.aImgColor1.array.set(shapeColors[b]);
+  geom.attributes.aImgColor0.needsUpdate = true;
+  geom.attributes.aImgColor1.needsUpdate = true;
+}
+function showLabel(text) {
+  shapeLabel.style.opacity = '0';
+  setTimeout(() => { shapeLabel.textContent = text; shapeLabel.style.opacity = '1'; }, 260);
+}
+function triggerMorph() { // advance to the next shape in the cycle
+  if (morphing) return;
+  morphing = true;
+  phaseTime = 0;
+  showLabel(SHAPES[cur].name + '  →  ' + SHAPES[next].name);
+}
+function beginMorphTo(i) { // morph to an arbitrary shape (used by drag-and-drop)
+  if (morphing || i === cur) return;
+  next = i;
+  setTargets(cur, next);
+  uniforms.uMorph.value = 0;
+  morphing = true;
+  phaseTime = 0;
+  showLabel(SHAPES[cur].name + '  →  ' + SHAPES[next].name);
+}
+
+// --- turn an image (logo) into particle target positions + colours ----------
+// fits the silhouette inside a boxW × boxH world rectangle, preserving aspect
+function sampleImageToShape(img, boxW, boxH) {
+  boxW = boxW || 23; boxH = boxH || 13;
+  const cw = 420;
+  const ar = img.naturalWidth / img.naturalHeight; // width / height
+  const ch = Math.max(40, Math.round(cw / ar));
+  const cnv = document.createElement('canvas'); cnv.width = cw; cnv.height = ch;
+  const ctx = cnv.getContext('2d', { willReadFrequently: true });
+  ctx.clearRect(0, 0, cw, ch);
+  ctx.drawImage(img, 0, 0, cw, ch);
+  let data;
+  try { data = ctx.getImageData(0, 0, cw, ch).data; }
+  catch (e) { return null; } // cross-origin tainted canvas
+  const pts = []; // x, y, r, g, b per ink pixel
+  for (let y = 0; y < ch; y++) for (let x = 0; x < cw; x++) {
+    const idx = (y * cw + x) * 4;
+    if (data[idx + 3] < 70) continue;                 // skip transparent
+    const r = data[idx], g = data[idx + 1], b = data[idx + 2];
+    if ((0.299 * r + 0.587 * g + 0.114 * b) / 255 > 0.95) continue; // skip white bg
+    pts.push(x, y, r, g, b);
+  }
+  let n = pts.length / 5;
+  if (n < 40) { // fallback for white-on-transparent marks: take any opaque pixel
+    pts.length = 0;
+    for (let y = 0; y < ch; y++) for (let x = 0; x < cw; x++) {
+      const idx = (y * cw + x) * 4;
+      if (data[idx + 3] > 70) pts.push(x, y, data[idx], data[idx + 1], data[idx + 2]);
+    }
+    n = pts.length / 5;
+  }
+  if (n < 10) return null;
+  // fit silhouette into the box, preserving aspect ratio
+  let worldW = boxW, worldH = boxW / ar;
+  if (worldH > boxH) { worldH = boxH; worldW = boxH * ar; }
+  const buf = new Float32Array(COUNT * 3);
+  const col = new Float32Array(COUNT * 3);
+  const jx = worldW / cw, jy = worldH / ch;
+  for (let i = 0; i < COUNT; i++) {
+    const k = ((Math.random() * n) | 0) * 5;
+    buf[i*3]   =  (pts[k]   / cw - 0.5) * worldW + (Math.random() - 0.5) * jx;
+    buf[i*3+1] = -(pts[k+1] / ch - 0.5) * worldH + (Math.random() - 0.5) * jy;
+    buf[i*3+2] =  (Math.random() - 0.5) * 0.7;
+    col[i*3]   = pts[k+2] / 255;
+    col[i*3+1] = pts[k+3] / 255;
+    col[i*3+2] = pts[k+4] / 255;
+  }
+  return { buf, col };
+}
+
+function loadOneLogo(i, done) {
+  const img = new Image();
+  img.onload = () => {
+    const res = sampleImageToShape(img, 23, 13);
+    if (res) {
+      shapeBuffers[i].set(res.buf);
+      if (!morphing && (cur === i || next === i)) setTargets(cur, next); // refresh live frame
+    }
+    if (done) done();
+  };
+  img.onerror = () => { if (done) done(); };
+  img.src = SHAPES[i].src;
+}
+function loadAllLogos() {
+  loadOneLogo(0, hideLoader);            // first logo gates the loader
+  for (let i = 1; i < SHAPES.length; i++) loadOneLogo(i, null); // rest stream in
+}
+
+// --- drop any image to morph the particles into it --------------------------
+function ingestImageFile(file) {
+  const url = URL.createObjectURL(file);
+  const img = new Image();
+  img.onload = () => {
+    URL.revokeObjectURL(url);
+    const res = sampleImageToShape(img, 24, 15);
+    if (!res) { toast('Không đọc được ảnh đó 😕'); return; }
+    shapeBuffers[LOGO].set(res.buf);
+    shapeColors[LOGO].set(res.col);
+    SHAPES[LOGO].name = (file.name.replace(/\.[^.]+$/, '') || 'Logo');
+    if (cur === LOGO) { setTargets(cur, next); showLabel(SHAPES[cur].name); }
+    else beginMorphTo(LOGO);
+    toast('Đã nạp: ' + SHAPES[LOGO].name);
+  };
+  img.onerror = () => { URL.revokeObjectURL(url); toast('Ảnh lỗi'); };
+  img.src = url;
+}
+window.addEventListener('dragover', e => { e.preventDefault(); document.body.classList.add('dragging'); });
+window.addEventListener('dragleave', e => { if (e.relatedTarget === null) document.body.classList.remove('dragging'); });
+window.addEventListener('drop', e => {
+  e.preventDefault();
+  document.body.classList.remove('dragging');
+  const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+  if (f && /^image\//.test(f.type)) ingestImageFile(f);
+});
+
+let toastTimer;
+function toast(msg) {
+  let t = document.getElementById('toast');
+  if (!t) { t = document.createElement('div'); t.id = 'toast'; document.body.appendChild(t); }
+  t.textContent = msg; t.style.opacity = '1';
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { t.style.opacity = '0'; }, 2600);
+}
+function hideLoader() {
+  const l = document.getElementById('loader');
+  if (!l) return;
+  l.classList.add('hide');
+  setTimeout(() => l.remove(), 900);
+}
+
+// ---------------------------------------------------------------------------
+//  Mouse interaction (repulsion point projected onto a plane through origin)
+// ---------------------------------------------------------------------------
+const ndc = new THREE.Vector2(0, 0);
+const raycaster = new THREE.Raycaster();
+let mouseActive = false;
+const plane = new THREE.Plane(new THREE.Vector3(0, 0, 1), 0);
+const hit = new THREE.Vector3();
+
+function onMove(cx, cy) {
+  ndc.x = (cx / innerWidth) * 2 - 1;
+  ndc.y = -(cy / innerHeight) * 2 + 1;
+  raycaster.setFromCamera(ndc, camera);
+  // orient plane to face the camera so the hit point tracks nicely while orbiting
+  plane.normal.copy(camera.getWorldDirection(new THREE.Vector3())).negate();
+  plane.constant = 0;
+  if (raycaster.ray.intersectPlane(plane, hit)) {
+    uniforms.uMouse.value.copy(hit);
+    mouseActive = true;
+  }
+}
+addEventListener('pointermove', e => onMove(e.clientX, e.clientY), { passive: true });
+addEventListener('pointerdown', e => { onMove(e.clientX, e.clientY); });
+addEventListener('pointerleave', () => { mouseActive = false; });
+renderer.domElement.addEventListener('click', triggerMorph);
+addEventListener('keydown', e => { if (e.code === 'Space') { e.preventDefault(); triggerMorph(); } });
+
+// ---------------------------------------------------------------------------
+//  Resize
+// ---------------------------------------------------------------------------
+addEventListener('resize', () => {
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+  composer.setSize(innerWidth, innerHeight);
+  uniforms.uPixelRatio.value = Math.min(devicePixelRatio, 2);
+});
+
+// ---------------------------------------------------------------------------
+//  Animate
+// ---------------------------------------------------------------------------
+const clock = new THREE.Clock();
+let autoTimer = 0;
+
+// pause auto-rotate while the user is dragging
+let userInteracting = false;
+controls.addEventListener('start', () => { userInteracting = true; });
+controls.addEventListener('end',   () => { userInteracting = false; });
+const LOGO_VIEW = new THREE.Vector3(0, 1.0, 24); // front-on view so each logo reads cleanly
+
+function tick() {
+  requestAnimationFrame(tick);
+  const dt = Math.min(clock.getDelta(), 0.05);
+  uniforms.uTime.value += dt;
+  phaseTime += dt;
+  autoTimer += dt;
+
+  // morph progress
+  if (morphing) {
+    uniforms.uMorph.value = Math.min(phaseTime / MORPH_DUR, 1);
+    if (phaseTime >= MORPH_DUR) {
+      cur = next;
+      next = (next + 1) % SHAPES.length;
+      setTargets(cur, next);
+      uniforms.uMorph.value = 0;
+      morphing = false;
+      phaseTime = 0;
+      autoTimer = 0;
+      showLabel(SHAPES[cur].name);
+    }
+  } else if (autoTimer >= holdDur(cur)) {
+    triggerMorph();
+  }
+
+  // mouse strength easing
+  const target = mouseActive ? 3.0 : 0.0;
+  uniforms.uMouseStrength.value += (target - uniforms.uMouseStrength.value) * Math.min(dt * 4.0, 1);
+
+  // every shape is a flat logo, so keep a clean front view (unless the user is dragging)
+  if (starsRef) starsRef.rotation.y += dt * 0.01;
+  if (!userInteracting) {
+    camera.position.lerp(LOGO_VIEW, 1 - Math.pow(0.0015, dt));
+    points.rotation.y += (0 - points.rotation.y) * Math.min(dt * 2.0, 1);
+  }
+
+  controls.update();
+  composer.render();
+}
+
+// kick things off
+setTargets(cur, next);
+showLabel(SHAPES[cur].name);
+loadAllLogos();
+tick();
+setTimeout(hideLoader, 3000); // safety net if images never load
+</script>
+</body>
+</html>
