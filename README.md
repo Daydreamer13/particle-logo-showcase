@@ -31,13 +31,15 @@ Mẹo hiệu năng: thêm `?n=120000` để dày hơn (GPU mạnh) hoặc `?n=30
 
 ## 🎛️ Điều khiển
 
-| Thao tác | Tác dụng |
-|---|---|
-| **Bấm / Space** | Chuyển sang logo kế tiếp |
-| **Kéo chuột** | Xoay góc nhìn |
-| **Lăn chuột** | Zoom |
-| **Di chuột** | Đẩy/khuấy các hạt |
-| **Thả ảnh vào** | Thêm logo của bạn |
+| Máy tính | Điện thoại | Tác dụng |
+|---|---|---|
+| Bấm / phím **Space** | **Chạm** màn hình | Chuyển sang logo kế tiếp |
+| **Kéo chuột** | **Kéo** 1 ngón | Xoay góc nhìn |
+| **Lăn chuột** | **Chụm** 2 ngón | Zoom |
+| **Di chuột** | — | Đẩy/khuấy các hạt |
+| **Thả ảnh** vào màn hình | nút **＋ Logo** | Thêm logo của bạn |
+
+> 📱 **Đã tối ưu cho mobile**: tự giảm số hạt/độ phân giải, khung hình co theo màn dọc để logo không bị tràn, và điều khiển bằng cảm ứng.
 
 ## 🛠️ Thêm / đổi logo
 
